@@ -95,12 +95,38 @@ def highlight_py(code):
     return "\n".join(out_lines)
 
 
+# 正文语义徽章：把「错误：/正确：/注意：/提示：」渲染成不同颜色的小标签
+SEM_WORDS = {
+    "错误：": "bad", "正确：": "ok", "注意：": "warn", "提示：": "info",
+}
+
+
 def inline_html(text):
     s = html.escape(text)
     s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
     s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
     s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', s)
+    for w, cls in SEM_WORDS.items():
+        s = s.replace(w, f'<span class="sem sem-{cls}">{w}</span>')
     return s
+
+
+# 引用块按内容语义分类为不同颜色的 VitePress 风格提示框
+QUOTE_RULES = [
+    (("自测",), "selftest", "自测"),
+    (("危险", "警告", "千万别", "避免", "踩坑", "不要", "坑"), "danger", "警告"),
+    (("结论", "总结", "一句话收尾", "收尾"), "success", "结论"),
+    (("重要", "关键", "必须", "核心"), "important", "重要"),
+    (("注意", "建议", "当心", "提醒", "切记"), "warning", "注意"),
+    (("提示", "推荐", "技巧", "小结"), "tip", "提示"),
+]
+
+
+def quote_kind(text):
+    for words, kind, label in QUOTE_RULES:
+        if any(w in text for w in words):
+            return kind, label
+    return "note", "说明"
 
 
 # ---------------------------------------------------------------- 组装内容
@@ -167,7 +193,8 @@ def render_block(b):
     if ty == "p":
         return [f'<p class="para">{inline_html(b["text"])}</p>']
     if ty == "quote":
-        return [f'<blockquote class="custom-block tip"><p>{inline_html(b["text"])}</p></blockquote>']
+        kind, label = quote_kind(b["text"])
+        return [f'<blockquote class="custom-block {kind}"><span class="cb-label">{label}</span><p>{inline_html(b["text"])}</p></blockquote>']
     if ty == "hr":
         return ['<hr class="doc-hr">']
     if ty == "list":
@@ -193,12 +220,18 @@ def render_block(b):
         lines = raw.split("\n")
         nums = "\n".join(str(i + 1) for i in range(len(lines)))
         run_btn = ('<button class="code-btn run" title="在 Python 编辑器中运行">▶ 运行</button>') if is_py else ""
+        orig_attr = html.escape(raw, quote=True).replace("\n", "&#10;")
         return [
             '<div class="code-block">'
             f'<div class="code-head"><span class="code-lang">{html.escape(lang)}</span>'
-            f'<span class="code-actions">{run_btn}<button class="code-btn copy" title="复制代码">复制</button></span></div>'
+            f'<span class="code-actions">{run_btn}'
+            f'<button class="code-btn edit" title="点下方代码即可直接编辑">✎ 可编辑</button>'
+            f'<button class="code-btn reset" title="一键复原为书中原始代码" data-orig="{orig_attr}">↺ 复原</button>'
+            f'<button class="code-btn copy" title="复制代码">复制</button></span></div>'
             f'<div class="code-body"><pre class="code-lines" aria-hidden="true">{nums}</pre>'
-            f'<pre class="code-content"><code>{code_html}</code></pre></div></div>'
+            f'<div class="code-editwrap"><pre class="code-hl" aria-hidden="true"><code>{code_html}</code></pre>'
+            f'<textarea class="code-input" spellcheck="false" aria-label="可编辑代码">{html.escape(raw)}</textarea>'
+            f'</div></div></div>'
         ]
     return []
 
@@ -238,6 +271,19 @@ CSS = r"""
   --vp-c-brand:#3451b2;--vp-c-brand-soft:#eef1fb;--vp-c-divider:#e6e8eb;
   --vp-c-code-bg:#f6f8fa;--vp-c-code-border:#e3e7ed;--vp-code-com:#6a9955;--vp-code-kw:#0000ff;--vp-code-str:#a31515;--vp-code-num:#098658;--vp-code-con:#af00db;
   --vp-shadow:0 1px 6px rgba(0,0,0,.06);--vp-nav-h:60px;--vp-side-w:268px;--vp-toc-w:220px;
+  /* 彩色提示框 */
+  --cb-note:#0284c7;--cb-note-bg:#eef8ff;--cb-note-bd:#7dd3fc;
+  --cb-tip:#0d9488;--cb-tip-bg:#effcf9;--cb-tip-bd:#5eead4;
+  --cb-important:#7c3aed;--cb-important-bg:#f5f0ff;--cb-important-bd:#c4b5fd;
+  --cb-warning:#d97706;--cb-warning-bg:#fff9eb;--cb-warning-bd:#fcd34d;
+  --cb-danger:#dc2626;--cb-danger-bg:#fff1f1;--cb-danger-bd:#fca5a5;
+  --cb-success:#16a34a;--cb-success-bg:#f0fdf4;--cb-success-bd:#86efac;
+  --cb-selftest:#db2777;--cb-selftest-bg:#fff0f7;--cb-selftest-bd:#f9a8d4;
+  /* 正文语义徽章 */
+  --sem-bad:#dc2626;--sem-bad-bg:#fff1f1;
+  --sem-ok:#16a34a;--sem-ok-bg:#f0fdf4;
+  --sem-warn:#d97706;--sem-warn-bg:#fff9eb;
+  --sem-info:#0284c7;--sem-info-bg:#eff8ff;
 }
 html[data-theme="dark"]{
   --vp-c-bg:#1b1b1f;--vp-c-bg-alt:#161618;--vp-c-bg-soft:#252529;--vp-c-bg-elv:#222227;
@@ -245,6 +291,17 @@ html[data-theme="dark"]{
   --vp-c-brand:#a9c0ff;--vp-c-brand-soft:#26305a;--vp-c-divider:#34343a;
   --vp-c-code-bg:#1e1e22;--vp-c-code-border:#33343a;--vp-code-com:#6a9955;--vp-code-kw:#c586c0;--vp-code-str:#ce9178;--vp-code-num:#b5cea8;--vp-code-con:#9cdcfe;
   --vp-shadow:0 2px 12px rgba(0,0,0,.3);
+  --cb-note:#7dd3fc;--cb-note-bg:#0d2b3d;--cb-note-bd:#1e4a63;
+  --cb-tip:#5eead4;--cb-tip-bg:#0c2e2a;--cb-tip-bd:#1c5a52;
+  --cb-important:#c4b5fd;--cb-important-bg:#251e42;--cb-important-bd:#4c3c82;
+  --cb-warning:#fcd34d;--cb-warning-bg:#3a2c0d;--cb-warning-bd:#6b501a;
+  --cb-danger:#fca5a5;--cb-danger-bg:#3d1a1a;--cb-danger-bd:#7a3030;
+  --cb-success:#86efac;--cb-success-bg:#12301f;--cb-success-bd:#2e6b43;
+  --cb-selftest:#f9a8d4;--cb-selftest-bg:#3a1528;--cb-selftest-bd:#7d2d57;
+  --sem-bad:#fca5a5;--sem-bad-bg:#3d1a1a;
+  --sem-ok:#86efac;--sem-ok-bg:#12301f;
+  --sem-warn:#fcd34d;--sem-warn-bg:#3a2c0d;
+  --sem-info:#7dd3fc;--sem-info-bg:#0d2b3d;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -312,9 +369,25 @@ h5.heading,h6.heading{font-size:14px;margin:18px 0 6px;color:var(--vp-c-text-2)}
 .para code,.doc-list code,.table-wrap code{background:var(--vp-c-bg-soft);border:1px solid var(--vp-c-divider);
   border-radius:5px;padding:1px 6px;font-family:"Cascadia Code",Consolas,monospace;font-size:.88em;color:var(--vp-code-str)}
 .para strong{color:var(--vp-c-text-1);font-weight:700}
-.custom-block.tip{background:var(--vp-c-brand-soft);border-left:4px solid var(--vp-c-brand);
-  border-radius:0 8px 8px 0;padding:12px 18px;margin:16px 0;color:var(--vp-c-text-2)}
-.custom-block.tip p{margin:0}
+/* 正文语义徽章 */
+.sem{display:inline-block;font-weight:700;font-size:.9em;padding:0 6px;border-radius:5px;margin-right:2px;line-height:1.7}
+.sem-bad{color:var(--sem-bad);background:var(--sem-bad-bg)}
+.sem-ok{color:var(--sem-ok);background:var(--sem-ok-bg)}
+.sem-warn{color:var(--sem-warn);background:var(--sem-warn-bg)}
+.sem-info{color:var(--sem-info);background:var(--sem-info-bg)}
+/* 彩色提示框：左侧色条 + 顶部彩色标签 + 淡色背景 */
+.custom-block{position:relative;border:1px solid var(--cb-bd);border-left:4px solid var(--cb);border-radius:0 8px 8px 0;
+  padding:14px 18px 12px;margin:16px 0;background:var(--cb-bg);color:var(--vp-c-text-2)}
+.custom-block p{margin:0}
+.custom-block .cb-label{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.06em;
+  color:#fff;background:var(--cb);padding:1px 9px;border-radius:5px;margin:-2px 8px 4px 0;vertical-align:1px}
+.custom-block.note{--cb:var(--cb-note);--cb-bg:var(--cb-note-bg);--cb-bd:var(--cb-note-bd)}
+.custom-block.tip{--cb:var(--cb-tip);--cb-bg:var(--cb-tip-bg);--cb-bd:var(--cb-tip-bd)}
+.custom-block.important{--cb:var(--cb-important);--cb-bg:var(--cb-important-bg);--cb-bd:var(--cb-important-bd)}
+.custom-block.warning{--cb:var(--cb-warning);--cb-bg:var(--cb-warning-bg);--cb-bd:var(--cb-warning-bd)}
+.custom-block.danger{--cb:var(--cb-danger);--cb-bg:var(--cb-danger-bg);--cb-bd:var(--cb-danger-bd)}
+.custom-block.success{--cb:var(--cb-success);--cb-bg:var(--cb-success-bg);--cb-bd:var(--cb-success-bd)}
+.custom-block.selftest{--cb:var(--cb-selftest);--cb-bg:var(--cb-selftest-bg);--cb-bd:var(--cb-selftest-bd)}
 .doc-list{margin:12px 0;padding-left:26px}
 .doc-list li{margin:5px 0}
 .doc-hr{border:0;border-top:1px solid var(--vp-c-divider);margin:26px 0}
@@ -341,10 +414,21 @@ h5.heading,h6.heading{font-size:14px;margin:18px 0 6px;color:var(--vp-c-text-2)}
 .code-btn:hover{color:var(--vp-c-brand);border-color:var(--vp-c-brand)}
 .code-btn.run{color:#fff;background:var(--vp-c-brand);border-color:var(--vp-c-brand)}
 .code-btn.run:hover{filter:brightness(1.1);color:#fff}
+.code-btn.reset{color:var(--cb-warning);border-color:var(--cb-warning-bd)}
+.code-btn.reset:hover{background:var(--cb-warning-bg);border-color:var(--cb-warning)}
+.code-btn.edit{color:var(--vp-c-text-3)}
 .code-body{display:flex;overflow-x:auto;font-family:"Cascadia Code",Consolas,"Courier New",monospace;font-size:12.8px;line-height:1.7}
 .code-lines{margin:0;padding:14px 12px 14px 16px;text-align:right;color:var(--vp-c-text-3);
-  background:var(--vp-c-bg-alt);border-right:1px solid var(--vp-c-code-border);user-select:none;min-width:44px}
-.code-content{margin:0;padding:14px 18px;white-space:pre;color:var(--vp-c-text-1)}
+  background:var(--vp-c-bg-alt);border-right:1px solid var(--vp-c-code-border);user-select:none;min-width:44px;flex:none}
+/* 代码块可编辑：底层高亮 pre + 上层透明 textarea，行号独立同步 */
+.code-editwrap{position:relative;flex:1;min-width:0;min-height:1.7em}
+.code-editwrap .code-hl,.code-editwrap textarea{
+  margin:0;width:100%;padding:14px 18px;border:0;outline:0;resize:none;
+  font-family:inherit;font-size:inherit;line-height:1.7;tab-size:4;letter-spacing:0;white-space:pre}
+.code-editwrap .code-hl{display:block;color:var(--vp-c-text-1);pointer-events:none;overflow:hidden}
+.code-editwrap textarea{position:absolute;inset:0;height:100%;background:transparent;
+  color:transparent;-webkit-text-fill-color:transparent;caret-color:var(--vp-c-brand);overflow:auto}
+.code-editwrap textarea::selection{background:rgba(52,81,178,.28);-webkit-text-fill-color:transparent}
 .tok-com{color:var(--vp-code-com)}.tok-kw{color:var(--vp-code-kw);font-weight:600}
 .tok-str{color:var(--vp-code-str)}.tok-num{color:var(--vp-code-num)}.tok-con{color:var(--vp-code-con)}
 
@@ -389,11 +473,25 @@ h5.heading,h6.heading{font-size:14px;margin:18px 0 6px;color:var(--vp-c-text-2)}
 .repl-bar .spacer{flex:1}
 .repl-bar .hint{font-size:11px;color:var(--vp-c-text-3)}
 .repl-editor{flex:1;min-height:0;display:flex;flex-direction:column}
-.repl-editor textarea{flex:1;width:100%;resize:none;border:0;outline:0;padding:14px 16px;
-  background:var(--vp-c-code-bg);color:var(--vp-c-text-1);font-family:"Cascadia Code",Consolas,monospace;font-size:13px;line-height:1.65;tab-size:4}
+/* 编辑区：底层 pre 显示语法高亮，上层 textarea 透明文字 + 可见光标 */
+.repl-codewrap{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--vp-c-code-bg)}
+.repl-codewrap .repl-hl,.repl-codewrap textarea{
+  position:absolute;inset:0;margin:0;width:100%;height:100%;resize:none;border:0;outline:0;
+  padding:14px 16px;background:transparent;font-family:"Cascadia Code",Consolas,monospace;
+  font-size:13px;line-height:1.65;tab-size:4;letter-spacing:0;white-space:pre;overflow:auto}
+.repl-codewrap .repl-hl{pointer-events:none;color:var(--vp-c-text-1);z-index:1}
+.repl-codewrap textarea{color:transparent;-webkit-text-fill-color:transparent;caret-color:var(--vp-c-brand);z-index:2}
+.repl-codewrap textarea::selection{background:rgba(52,81,178,.28);-webkit-text-fill-color:transparent}
+.repl-codewrap textarea::-webkit-scrollbar,.repl-hl::-webkit-scrollbar{width:9px;height:9px}
+.repl-codewrap textarea::-webkit-scrollbar-thumb,.repl-hl::-webkit-scrollbar-thumb{background:transparent}
+.repl-codewrap .repl-hl::-webkit-scrollbar{display:none}
 .repl-out{flex:1;min-height:120px;overflow:auto;margin:0;padding:12px 16px;border-top:1px solid var(--vp-c-divider);
   background:var(--vp-c-bg-soft);color:var(--vp-c-text-1);font-family:"Cascadia Code",Consolas,monospace;font-size:12.5px;line-height:1.6;white-space:pre-wrap;word-break:break-word}
-.repl-out .err{color:#e5484d}
+.repl-out .err{color:#e5484d;font-weight:600}
+.repl-out .warn{color:#d97706;font-weight:600}
+.repl-out .ok{color:#16a34a;font-weight:600}
+.repl-out .info{color:var(--vp-c-text-3)}
+.repl-out .prompt{color:var(--vp-c-brand);font-weight:700}
 .repl-status{padding:6px 14px;border-top:1px solid var(--vp-c-divider);font-size:11px;color:var(--vp-c-text-3)}
 
 .toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%) translateY(20px);z-index:99;
@@ -420,8 +518,61 @@ EDITOR_JS = r"""
   var panel=document.getElementById('replPanel');
   var fab=document.getElementById('replFab');
   var editor=document.getElementById('replCode');
+  var hl=document.getElementById('replHl');
   var out=document.getElementById('replOut');
   var status=document.getElementById('replStatus');
+
+  // ---- 编辑器内实时 Python 语法高亮（与正文代码块同一套 token 配色） ----
+  var PY_KW={def:1,class:1,return:1,if:1,elif:1,else:1,for:1,while:1,in:1,not:1,
+    and:1,or:1,is:1,import:1,from:1,as:1,try:1,except:1,finally:1,with:1,lambda:1,
+    yield:1,pass:1,break:1,continue:1,global:1,nonlocal:1,assert:1,del:1,raise:1,
+    async:1,await:1,match:1,case:1};
+  var PY_CON={True:1,False:1,None:1,self:1,cls:1};
+  function escHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+  function isAlpha(c){return /[A-Za-z_\u4e00-\u9fff]/.test(c)}
+  function isAlnum(c){return /[A-Za-z0-9_\u4e00-\u9fff]/.test(c)}
+  function highlightLines(code){
+    var outLines=[];
+    code.split('\n').forEach(function(line){
+      var res='',j=0,n=line.length;
+      while(j<n){
+        var ch=line[j];
+        if(ch==='#'){res+='<span class="tok-com">'+escHtml(line.slice(j))+'</span>';break}
+        if(ch==='"'||ch==="'"){
+          var delim=(line.substr(j,3)===ch+ch+ch)?ch+ch+ch:ch;
+          var k=j+delim.length,end=-1;
+          while(k<n){
+            if(line[k]==='\\'){k+=2;continue}
+            if(line.substr(k,delim.length)===delim){end=k+delim.length;break}
+            k++;
+          }
+          if(end<0)end=n;
+          res+='<span class="tok-str">'+escHtml(line.slice(j,end))+'</span>';j=end;continue;
+        }
+        if(isAlpha(ch)){
+          var k=j+1;while(k<n&&isAlnum(line[k]))k++;
+          var w=line.slice(j,k);
+          if(PY_KW[w])res+='<span class="tok-kw">'+escHtml(w)+'</span>';
+          else if(PY_CON[w])res+='<span class="tok-con">'+escHtml(w)+'</span>';
+          else res+=escHtml(w);
+          j=k;continue;
+        }
+        if(/[0-9]/.test(ch)){
+          var k=j+1;while(k<n&&/[0-9.]/.test(line[k]))k++;
+          res+='<span class="tok-num">'+escHtml(line.slice(j,k))+'</span>';j=k;continue;
+        }
+        res+=escHtml(ch);j++;
+      }
+      outLines.push(res);
+    });
+    return outLines.join('\n')+'\n';
+  }
+  function refreshHl(){
+    hl.innerHTML=highlightLines(editor.value);
+    hl.scrollTop=editor.scrollTop;hl.scrollLeft=editor.scrollLeft;
+  }
+  editor.addEventListener('input',refreshHl);
+  editor.addEventListener('scroll',function(){hl.scrollTop=editor.scrollTop;hl.scrollLeft=editor.scrollLeft});
   var engineSel=document.getElementById('replEngine');
   var toastEl=document.getElementById('toast');
 
@@ -434,15 +585,25 @@ EDITOR_JS = r"""
   document.getElementById('replClose').addEventListener('click',closePanel);
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&panel.classList.contains('open'))closePanel()});
 
+  function autoCls(text){
+    if(/Traceback|Error|Exception|错误|失败|not defined|SyntaxError/.test(text))return 'err';
+    if(/Warning|警告|DeprecationWarning|RuntimeWarning/.test(text))return 'warn';
+    if(/成功|完成|就绪|✓|OK|已运行/.test(text))return 'ok';
+    return '';
+  }
   function write(text,cls){
+    if(!cls)cls=autoCls(text);
     var span=document.createElement('span');if(cls)span.className=cls;span.textContent=text;
     out.appendChild(span);out.scrollTop=out.scrollHeight}
+  function writeRun(msg){write('▶ '+msg+'\n','prompt')}
   function clearOut(){out.innerHTML=''}
 
   // ---- Brython（外链引擎，离线可用） ----
   var bryReady=false,pyodideReady=false,pyodide=null;
   window.vpOut=function(text){write(text)};
   window.vpErr=function(text){write(text,'err')};
+  window.vpWarn=function(text){write(text,'warn')};
+  window.vpDone=function(){write('\n✓ 运行完成\n','ok')};
   function initBrython(){
     try{
       if(window.__BRYTHON__ && typeof window.__BRYTHON__.runPythonSource==='function'){
@@ -460,7 +621,6 @@ EDITOR_JS = r"""
   // 用 Brython 的 runPythonSource 直接执行；输出通过 sys.stdout 桥接到页面。
   // 用户代码作为 JSON 字符串字面量嵌入，避免缩进被破坏。
   function runBrython(code){
-    out.innerHTML='';
     if(!bryReady){write('Brython 引擎尚未就绪，请稍候再试','err');return}
     var jsStr=JSON.stringify(code);
     var src=[
@@ -475,6 +635,7 @@ EDITOR_JS = r"""
       '_code = ' + jsStr,
       'try:',
       '    exec(_code)',
+      '    _win.vpDone()',
       'except BaseException as _e:',
       '    _win.vpErr(type(_e).__name__ + ": " + str(_e) + "\\n")'
     ].join('\n');
@@ -515,12 +676,14 @@ EDITOR_JS = r"""
       })
   }
   function runPyodide(code){
-    out.innerHTML='';
     ensurePyodide().then(function(py){
       py.setStdout({batched:function(s){write(s)}});
-      py.setStderr({batched:function(s){write(s,'err')}});
+      py.setStderr({batched:function(s){
+        if(/Warning/i.test(s))write(s,'warn');else write(s,'err')
+      }});
       return py.runPythonAsync(code)
-    }).catch(function(e){write('Pyodide 不可用，请用 Brython 引擎。详情：'+String(e.message||e),'err')})
+    }).then(function(){write('\n✓ 运行完成\n','ok')})
+      .catch(function(e){write('Pyodide 不可用，请用 Brython 引擎。详情：'+String(e.message||e),'err')})
   }
 
   function setStatus(s){status.textContent=s}
@@ -528,7 +691,10 @@ EDITOR_JS = r"""
   function runCode(){
     var code=editor.value;
     if(!code.trim())return;
+    refreshHl();
+    if(out.textContent.indexOf('输出会显示在这里')>=0)out.innerHTML='';
     var eng=engineSel.value;
+    writeRun(eng==='pyodide'?'运行（Pyodide·真CPython）':'运行（Brython·离线）');
     if(eng==='pyodide')runPyodide(code);
     else runBrython(code)
   }
@@ -537,7 +703,7 @@ EDITOR_JS = r"""
   document.getElementById('replClear').addEventListener('click',function(){clearOut()});
   editor.addEventListener('keydown',function(e){
     if(e.key==='Tab'){e.preventDefault();var s=this.selectionStart,t=this.selectionEnd;
-      this.value=this.value.slice(0,s)+'    '+this.value.slice(t);this.selectionStart=this.selectionEnd=s+4}
+      this.value=this.value.slice(0,s)+'    '+this.value.slice(t);this.selectionStart=this.selectionEnd=s+4;refreshHl()}
     if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();runCode()}
   });
   document.getElementById('replExample').addEventListener('change',function(){
@@ -548,19 +714,43 @@ EDITOR_JS = r"""
       sort:'nums = [5, 2, 9, 1, 5, 6]\nprint("原数组:", nums)\nprint("排序后:", sorted(nums))\n\n# 冒泡排序\na = nums[:]\nfor i in range(len(a)):\n    for j in range(len(a)-1-i):\n        if a[j] > a[j+1]:\n            a[j], a[j+1] = a[j+1], a[j]\nprint("冒泡:", a)',
       str:'s = "是兄弟就来学Python"\nprint(len(s))\nprint(s[0], s[-1])\nprint(s.replace("兄弟", "朋友"))\nprint(list(enumerate(s[:4])))'
     };
-    if(samples[ex]){editor.value=samples[ex];this.value='';toast('已载入示例')}
+    if(samples[ex]){editor.value=samples[ex];this.value='';refreshHl();toast('已载入示例')}
   });
 
-  // 代码块 "运行" 按钮：把代码送入编辑器并运行
+  // ---- 每个代码块：可编辑 + 实时高亮 + 行号同步 + 一键复原 ----
+  function syncBlock(block){
+    var ta=block.querySelector('.code-input'),hlc=block.querySelector('.code-hl'),ln=block.querySelector('.code-lines');
+    if(!ta||!hlc||!ln)return;
+    hlc.innerHTML=highlightLines(ta.value);
+    var n=ta.value.split('\n').length,arr=[];for(var i=1;i<=n;i++)arr.push(i);
+    ln.textContent=arr.join('\n');
+  }
+  document.querySelectorAll('.code-block').forEach(function(block){
+    syncBlock(block);
+    var ta=block.querySelector('.code-input'),hlc=block.querySelector('.code-hl');
+    ta.addEventListener('input',function(){syncBlock(block)});
+    ta.addEventListener('scroll',function(){hlc.scrollTop=ta.scrollTop;hlc.scrollLeft=ta.scrollLeft});
+    ta.addEventListener('keydown',function(e){
+      if(e.key==='Tab'){e.preventDefault();var s=this.selectionStart,t=this.selectionEnd;
+        this.value=this.value.slice(0,s)+'    '+this.value.slice(t);this.selectionStart=this.selectionEnd=s+4;syncBlock(block)}
+    });
+    var editBtn=block.querySelector('.code-btn.edit');
+    if(editBtn)editBtn.addEventListener('click',function(){ta.focus();toast('代码可直接编辑')});
+    var resetBtn=block.querySelector('.code-btn.reset');
+    if(resetBtn)resetBtn.addEventListener('click',function(){
+      ta.value=this.getAttribute('data-orig');syncBlock(block);ta.scrollTop=0;toast('已复原为书中原始代码')
+    });
+  });
+  // 代码块 "运行" 按钮：把（可能已编辑的）代码送入编辑器并运行
   document.addEventListener('click',function(e){
     var btn=e.target.closest('.code-btn.run');if(!btn)return;
-    var block=btn.closest('.code-block');var code=block.querySelector('.code-content code').innerText;
-    editor.value=code;engineSel.value='brython';openPanel();runCode();toast('已送入编辑器运行')
+    var block=btn.closest('.code-block');var code=block.querySelector('.code-input').value;
+    editor.value=code;refreshHl();engineSel.value='brython';openPanel();runCode();toast('已送入编辑器运行')
   });
   // 复制按钮
   document.addEventListener('click',function(e){
     var btn=e.target.closest('.code-btn.copy');if(!btn)return;
-    var block=btn.closest('.code-block');var code=block.querySelector('.code-content code').innerText;
+    var block=btn.closest('.code-block');var code=block.querySelector('.code-input').value;
     if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(code).then(function(){toast('已复制')})}
     else{var ta=document.createElement('textarea');ta.value=code;document.body.appendChild(ta);ta.select();
       document.execCommand('copy');ta.remove();toast('已复制')}
@@ -612,6 +802,7 @@ EDITOR_JS = r"""
   window.addEventListener('scroll',onScroll,{passive:true});onScroll();
 
   initBrython();
+  refreshHl();
   setStatus('Brython 就绪（离线可用）　｜　运行：按钮或 Ctrl+Enter');
 })();
 """
@@ -691,10 +882,13 @@ def generate():
     <span class="hint">Ctrl+Enter 运行 · Tab 缩进</span>
   </div>
   <div class="repl-editor">
-    <textarea id="replCode" spellcheck="false"># 在这里写 Python 代码，点“运行”或按 Ctrl+Enter
+    <div class="repl-codewrap">
+      <pre class="repl-hl" id="replHl" aria-hidden="true"></pre>
+      <textarea id="replCode" spellcheck="false"># 在这里写 Python 代码，点“运行”或按 Ctrl+Enter
 print("你好，Python！")
 print(2 + 3 * 4)
 </textarea>
+    </div>
     <pre class="repl-out" id="replOut">输出会显示在这里…</pre>
   </div>
   <div class="repl-status" id="replStatus">正在初始化…</div>
